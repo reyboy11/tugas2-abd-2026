@@ -4,6 +4,6 @@ Nama Kelompok: [Nama Kelompok]
 
 | No | Nama Lengkap | NIM | Akun GitHub |
 |:--:|--------------|-----|-------------|
-| 1 | NamaDepan NamaBelakang | 200510370311000 | @username1 |
-| 2 | NamaDepan NamaBelakang | 200510370311000 | @username2 |
-| 3 | NamaDepan NamaBelakang | 200510370311000 | @username3 |
+| 1 | M. Raihan Abdi | 202310370311474 | reyboy11 |
+| 2 | Adriansyah Pratama | 202310370311478 |zakyyfauzann |
+| 3 | Zaky Fauzan A | 202310370311470 | Raidertekno |

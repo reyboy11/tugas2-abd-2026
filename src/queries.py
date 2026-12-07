@@ -1,155 +1,161 @@
-from typing import List, Optional
-import duckdb
-import polars as pl
 
+"""
+Reusable DuckDB Query Module
+LinkedIn Job Market Analytics
+"""
 
-def _execute_to_polars(con: duckdb.DuckDBPyConnection, sql: str) -> pl.DataFrame:
-    """Helper konversi kueri SQL DuckDB ke Polars DataFrame yang kompatibel lintas versi DuckDB."""
-    try:
-        return con.sql(sql).pl()
-    except (AttributeError, Exception):
-        return pl.from_arrow(con.execute(sql).arrow())
-
-
-def query_ringkasan_wilayah(con: duckdb.DuckDBPyConnection, table_name: str = "transaksi") -> pl.DataFrame:
-    """Melakukan agregasi metrik data berdasarkan wilayah menggunakan DuckDB in-process.
-
-    Args:
-        con: Koneksi database DuckDB aktif.
-        table_name: Nama tabel atau path file Parquet.
-
-    Returns:
-        pl.DataFrame: DataFrame Polars berisi ringkasan agregasi per wilayah.
-    """
-    sql = f"""
+def get_kpis(con):
+    return con.execute("""
         SELECT
-            wilayah,
-            COUNT(*) AS total_transaksi,
-            ROUND(AVG(nilai_metrik), 2) AS rata_rata_metrik,
-            ROUND(MIN(nilai_metrik), 2) AS nilai_minimum,
-            ROUND(MAX(nilai_metrik), 2) AS nilai_maksimum,
-            ROUND(SUM(nilai_metrik), 2) AS total_metrik
-        FROM {table_name}
-        GROUP BY wilayah
-        ORDER BY total_transaksi DESC;
-    """
-    return _execute_to_polars(con, sql)
+            (SELECT COUNT(*)
+             FROM job_postings)
+             AS total_job_postings,
+
+            (SELECT COUNT(DISTINCT company_norm)
+             FROM job_postings
+             WHERE company_norm IS NOT NULL
+             AND TRIM(company_norm) <> '')
+             AS total_companies,
+
+            (SELECT COUNT(DISTINCT search_country_norm)
+             FROM job_postings
+             WHERE search_country_norm IS NOT NULL
+             AND TRIM(search_country_norm) <> '')
+             AS total_countries,
+
+            (SELECT COUNT(DISTINCT skill_norm)
+             FROM job_skills
+             WHERE skill_norm IS NOT NULL
+             AND TRIM(skill_norm) <> '')
+             AS total_unique_skills,
+
+            (SELECT COUNT(*)
+             FROM job_skills)
+             AS total_skill_associations
+    """).df()
 
 
-def query_agregasi_temporal(
-    con: duckdb.DuckDBPyConnection,
-    table_name: str = "transaksi",
-    time_col: str = "tanggal",
-    interval: str = "1 DAY"
-) -> pl.DataFrame:
-    """Melakukan windowing agregasi waktu menggunakan DuckDB.
+def get_top_skills(con, limit=20):
+    limit = max(1, min(int(limit), 100))
 
-    Args:
-        con: Koneksi DuckDB aktif.
-        table_name: Nama tabel atau file Parquet.
-        time_col: Nama kolom bertipe tanggal/waktu.
-        interval: Interval truncating waktu (misal '1 DAY', '1 MONTH').
-
-    Returns:
-        pl.DataFrame: Deret waktu hasil agregasi.
-    """
-    sql = f"""
+    return con.execute("""
         SELECT
-            date_trunc('{interval.split()[-1].lower()}', {time_col}) AS periode_waktu,
-            COUNT(*) AS volume,
-            ROUND(AVG(nilai_metrik), 2) AS rata_nilai,
-            ROUND(SUM(nilai_metrik), 2) AS total_nilai
-        FROM {table_name}
-        GROUP BY 1
-        ORDER BY 1 ASC;
-    """
-    return _execute_to_polars(con, sql)
+            skill_norm AS skill,
+            COUNT(DISTINCT job_link)
+                AS jumlah_lowongan,
+
+            ROUND(
+                100.0 * COUNT(DISTINCT job_link)
+                / (SELECT COUNT(*) FROM job_postings),
+                2
+            ) AS persentase_lowongan
+
+        FROM job_skills
+
+        WHERE skill_norm IS NOT NULL
+          AND TRIM(skill_norm) <> ''
+
+        GROUP BY skill_norm
+
+        ORDER BY jumlah_lowongan DESC
+
+        LIMIT ?
+    """, [limit]).df()
 
 
-def query_distribusi_kategori(con: duckdb.DuckDBPyConnection, table_name: str = "transaksi") -> pl.DataFrame:
-    """Menghitung sebaran frekuensi dan kontribusi persentase per kategori data."""
-    sql = f"""
-        WITH hitung_total AS (
-            SELECT COUNT(*) AS grand_total FROM {table_name}
-        )
+def get_country_distribution(con):
+    return con.execute("""
         SELECT
-            t.kategori,
-            COUNT(*) AS jumlah_item,
-            ROUND(COUNT(*) * 100.0 / h.grand_total, 2) AS persentase_kontribusi,
-            ROUND(AVG(t.nilai_metrik), 2) AS rata_rata
-        FROM {table_name} t, hitung_total h
-        GROUP BY t.kategori, h.grand_total
-        ORDER BY jumlah_item DESC;
-    """
-    return _execute_to_polars(con, sql)
+            COALESCE(search_country, 'Unknown')
+                AS negara,
+            COUNT(*) AS jumlah_lowongan
+
+        FROM job_postings
+
+        GROUP BY search_country
+
+        ORDER BY jumlah_lowongan DESC
+    """).df()
 
 
-def query_top_n(
-    con: duckdb.DuckDBPyConnection,
-    table_name: str = "transaksi",
-    group_col: str = "wilayah",
-    metric_col: str = "nilai_metrik",
-    n: int = 10
-) -> pl.DataFrame:
-    """Mengambil Top-N grup berdasarkan jumlah agregat tertentu."""
-    sql = f"""
+def get_job_type_distribution(con):
+    return con.execute("""
         SELECT
-            {group_col},
-            COUNT(*) AS total_frekuensi,
-            ROUND(SUM({metric_col}), 2) AS akumulasi_metrik
-        FROM {table_name}
-        GROUP BY {group_col}
-        ORDER BY akumulasi_metrik DESC
-        LIMIT {n};
-    """
-    return _execute_to_polars(con, sql)
+            COALESCE(job_type, 'Unknown')
+                AS jenis_pekerjaan,
+            COUNT(*) AS jumlah_lowongan
+
+        FROM job_postings
+
+        GROUP BY job_type
+
+        ORDER BY jumlah_lowongan DESC
+    """).df()
 
 
+def get_job_level_distribution(con):
+    return con.execute("""
+        SELECT
+            COALESCE(job_level, 'Unknown')
+                AS tingkat_pekerjaan,
+            COUNT(*) AS jumlah_lowongan
 
-def hitung_moving_average_polars(
-    df: pl.DataFrame,
-    col_name: str = "rata_nilai",
-    window_size: int = 7
-) -> pl.DataFrame:
-    """Menghitung rata-rata bergerak (moving average) menggunakan Polars Expressions.
+        FROM job_postings
 
-    Args:
-        df: DataFrame input dengan kolom terurut.
-        col_name: Nama kolom numerik target.
-        window_size: Ukuran jendela geser (misal 7 hari).
+        GROUP BY job_level
 
-    Returns:
-        pl.DataFrame: DataFrame dengan kolom baru berisi nilai moving average.
-    """
-    return df.with_columns(
-        pl.col(col_name)
-        .rolling_mean(window_size=window_size)
-        .round(2)
-        .alias(f"ma_{window_size}d")
-    )
+        ORDER BY jumlah_lowongan DESC
+    """).df()
 
 
-def deteksi_anomali_iqr_polars(
-    df: pl.DataFrame,
-    col_name: str = "nilai_metrik",
-    multiplier: float = 1.5
-) -> pl.DataFrame:
-    """Mendeteksi data pencilan (outlier) menggunakan metode Interquartile Range (IQR) di Polars.
+def get_top_companies(con, limit=15):
+    limit = max(1, min(int(limit), 100))
 
-    Args:
-        df: DataFrame input.
-        col_name: Nama kolom numerik.
-        multiplier: Faktor pengali IQR (default 1.5).
+    return con.execute("""
+        SELECT
+            MIN(company) AS perusahaan,
+            COUNT(*) AS jumlah_lowongan
 
-    Returns:
-        pl.DataFrame: DataFrame dengan kolom boolean 'is_outlier'.
-    """
-    q1 = df[col_name].quantile(0.25)
-    q3 = df[col_name].quantile(0.75)
-    iqr = q3 - q1
-    lower_bound = q1 - (multiplier * iqr)
-    upper_bound = q3 + (multiplier * iqr)
+        FROM job_postings
 
-    return df.with_columns(
-        ((pl.col(col_name) < lower_bound) | (pl.col(col_name) > upper_bound)).alias("is_outlier")
-    )
+        WHERE company_norm IS NOT NULL
+          AND TRIM(company_norm) <> ''
+
+        GROUP BY company_norm
+
+        ORDER BY jumlah_lowongan DESC
+
+        LIMIT ?
+    """, [limit]).df()
+
+
+def get_top_positions(con, limit=15):
+    limit = max(1, min(int(limit), 100))
+
+    return con.execute("""
+        SELECT
+            MIN(job_title) AS posisi,
+            COUNT(*) AS jumlah_lowongan
+
+        FROM job_postings
+
+        WHERE job_title_norm IS NOT NULL
+          AND TRIM(job_title_norm) <> ''
+
+        GROUP BY job_title_norm
+
+        ORDER BY jumlah_lowongan DESC
+
+        LIMIT ?
+    """, [limit]).df()
+
+
+def get_date_coverage(con):
+    return con.execute("""
+        SELECT
+            MIN(first_seen) AS tanggal_awal,
+            MAX(first_seen) AS tanggal_akhir,
+            COUNT(*) AS total_lowongan
+
+        FROM job_postings
+    """).df()

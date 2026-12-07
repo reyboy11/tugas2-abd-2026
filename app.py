@@ -1,145 +1,523 @@
+from pathlib import Path
+import threading
+
 import duckdb
-import polars as pl
 import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
 
-# Konfigurasi Halaman Streamlit
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "data" / "processed"
+
+POSTINGS_FILE = DATA_DIR / "linkedin_job_postings_cleaned.parquet"
+SKILLS_FILE = DATA_DIR / "job_skills_cleaned.parquet"
+
 st.set_page_config(
-    page_title="Big Data Analytics Dashboard",
+    page_title="Job Market Analytics",
     page_icon="📊",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    layout="wide"
 )
 
-st.title("📊 Dashboard Analitik Big Data Indonesia")
-st.markdown("Produk Data Interaktif — Tugas 2 Kuliah Analisis Big Data")
 
-# --- Caching Data Pipeline dengan DuckDB ---
-@st.cache_data
-def load_and_aggregate_data():
-    con = duckdb.connect()
+# ==========================================
+# CHECK DATA FILES
+# ==========================================
 
-    # Query contoh menggunakan DuckDB in-memory / Parquet reader
-    # Mahasiswa mengganti path ini dengan dataset tim masing-masing
-    sql_query = """
-        SELECT
-            'Wilayah ' || (range % 5 + 1) AS wilayah,
-            range AS id,
-            DATE '2026-01-01' + INTERVAL (range % 365) DAYS AS tanggal,
-            ROUND(20.0 + (range % 15) * 1.1 + (range % 3), 2) AS nilai_metrik,
-            CASE WHEN range % 7 = 0 THEN 'Kategori A'
-                 WHEN range % 7 IN (1, 2) THEN 'Kategori B'
-                 ELSE 'Kategori C' END AS kategori
-        FROM range(50000);
+required_files = [POSTINGS_FILE, SKILLS_FILE]
+missing_files = [str(path) for path in required_files if not path.exists()]
+
+if missing_files:
+    st.error("Dataset tidak ditemukan. Periksa lokasi file berikut:")
+    for path in missing_files:
+        st.write(path)
+    st.stop()
+
+
+# ==========================================
+# DUCKDB CONNECTION
+# ==========================================
+
+@st.cache_resource(show_spinner="Mempersiapkan koneksi DuckDB...")
+def get_connection(postings_path: str, skills_path: str):
     """
-    try:
-        df_hasil = con.sql(sql_query).pl()
-    except (AttributeError, Exception):
-        df_hasil = pl.from_arrow(con.execute(sql_query).arrow())
-    return df_hasil
+    Membuat koneksi DuckDB in-memory dan dua VIEW Parquet.
+    Koneksi serta lock digunakan bersama pada sesi Streamlit.
+    """
 
-df = load_and_aggregate_data()
+    connection = duckdb.connect(database=":memory:")
+    connection.execute("SET preserve_insertion_order = false")
 
-# --- Sidebar Filters ---
-st.sidebar.header("🔍 Filter Analisis")
+    p_path = Path(postings_path).resolve().as_posix().replace("'", "''")
+    s_path = Path(skills_path).resolve().as_posix().replace("'", "''")
 
-daftar_wilayah = sorted(df["wilayah"].unique().to_list())
-wilayah_terpilih = st.sidebar.multiselect(
-    "Pilih Wilayah:",
-    options=daftar_wilayah,
-    default=daftar_wilayah[:3]
+    connection.execute(f"""
+        CREATE OR REPLACE VIEW job_postings AS
+        SELECT *
+        FROM read_parquet('{p_path}')
+    """)
+
+    connection.execute(f"""
+        CREATE OR REPLACE VIEW job_skills AS
+        SELECT *
+        FROM read_parquet('{s_path}')
+    """)
+
+    connection_lock = threading.RLock()
+    return connection, connection_lock
+
+
+try:
+    con, db_lock = get_connection(
+        str(POSTINGS_FILE),
+        str(SKILLS_FILE)
+    )
+except Exception as error:
+    st.error("Koneksi DuckDB atau pembacaan dataset Parquet gagal.")
+    st.exception(error)
+    st.stop()
+
+
+# ==========================================
+# QUERY EXECUTION
+# ==========================================
+
+def run_query(sql, params=()):
+    """Menjalankan query dan mengembalikan Pandas DataFrame."""
+
+    with db_lock:
+        result = con.execute(sql, list(params)).fetchdf()
+
+    if result is None:
+        raise RuntimeError("Query tidak menghasilkan DataFrame.")
+
+    return result
+
+
+# ==========================================
+# HEADER
+# ==========================================
+
+st.title("📊 Job Market Analytics")
+
+st.markdown(
+    "Interactive Analysis of Job Postings, "
+    "Skill Demand, Companies, and Employment Characteristics."
 )
 
-daftar_kategori = sorted(df["kategori"].unique().to_list())
-kategori_terpilih = st.sidebar.multiselect(
-    "Pilih Kategori:",
-    options=daftar_kategori,
-    default=daftar_kategori
+st.caption(
+    "Data source: LinkedIn Job Postings Dataset | "
+    "Powered by DuckDB, Polars, and Streamlit"
 )
 
-# Filter Dataframe menggunakan Polars
-df_terfilter = df.filter(
-    (pl.col("wilayah").is_in(wilayah_terpilih)) &
-    (pl.col("kategori").is_in(kategori_terpilih))
+st.divider()
+
+
+# ==========================================
+# DATE COVERAGE
+# ==========================================
+
+date_info = run_query("""
+    SELECT
+        MIN(first_seen) AS tanggal_awal,
+        MAX(first_seen) AS tanggal_akhir
+    FROM job_postings
+""")
+
+if date_info.empty:
+    st.error("Informasi periode data tidak dapat diperoleh.")
+    st.stop()
+
+start_date = date_info.iloc[0]["tanggal_awal"]
+end_date = date_info.iloc[0]["tanggal_akhir"]
+
+st.info(f"Periode observasi data: {start_date} sampai {end_date}")
+
+
+# ==========================================
+# SIDEBAR FILTERS
+# ==========================================
+
+st.sidebar.title("Dashboard Filters")
+
+countries = run_query("""
+    SELECT DISTINCT search_country
+    FROM job_postings
+    WHERE search_country IS NOT NULL
+    ORDER BY search_country
+""")["search_country"].tolist()
+
+job_types = run_query("""
+    SELECT DISTINCT job_type
+    FROM job_postings
+    WHERE job_type IS NOT NULL
+    ORDER BY job_type
+""")["job_type"].tolist()
+
+job_levels = run_query("""
+    SELECT DISTINCT job_level
+    FROM job_postings
+    WHERE job_level IS NOT NULL
+    ORDER BY job_level
+""")["job_level"].tolist()
+
+selected_country = st.sidebar.selectbox(
+    "Search Country",
+    ["All"] + countries
 )
 
-# --- KPI Metric Cards ---
-col1, col2, col3, col4 = st.columns(4)
+selected_type = st.sidebar.selectbox(
+    "Job Type",
+    ["All"] + job_types
+)
 
-total_baris = df_terfilter.shape[0]
-rata_metrik = df_terfilter["nilai_metrik"].mean() if total_baris > 0 else 0.0
-maks_metrik = df_terfilter["nilai_metrik"].max() if total_baris > 0 else 0.0
-jumlah_wilayah = len(wilayah_terpilih)
+selected_level = st.sidebar.selectbox(
+    "Job Level",
+    ["All"] + job_levels
+)
 
-col1.metric("Total Data Terfilter", f"{total_baris:,}")
-col2.metric("Rata-rata Metrik", f"{rata_metrik:.2f}")
-col3.metric("Nilai Maksimum", f"{maks_metrik:.2f}")
-col4.metric("Wilayah Aktif", f"{jumlah_wilayah}")
 
-# --- Tab Layout ---
-tab1, tab2, tab3 = st.tabs(["📈 Analisis Temporal", "📊 Distribusi & Komposisi", "📋 Tabel Data"])
+# ==========================================
+# FILTER CONDITIONS
+# ==========================================
+
+conditions = []
+params = []
+
+if selected_country != "All":
+    conditions.append("search_country = ?")
+    params.append(selected_country)
+
+if selected_type != "All":
+    conditions.append("job_type = ?")
+    params.append(selected_type)
+
+if selected_level != "All":
+    conditions.append("job_level = ?")
+    params.append(selected_level)
+
+where_clause = ""
+
+if conditions:
+    where_clause = "WHERE " + " AND ".join(conditions)
+
+filtered_cte = f"""
+    WITH filtered_jobs AS (
+        SELECT *
+        FROM job_postings
+        {where_clause}
+    )
+"""
+
+
+# ==========================================
+# KPI METRICS
+# ==========================================
+
+kpi_df = run_query(
+    filtered_cte + """
+    SELECT
+        COUNT(*) AS total_jobs,
+
+        COUNT(DISTINCT company_norm)
+        AS total_companies,
+
+        COUNT(DISTINCT search_country)
+        AS total_countries,
+
+        (
+            SELECT COUNT(DISTINCT s.skill_norm)
+            FROM job_skills s
+            INNER JOIN filtered_jobs f
+            USING(job_link)
+            WHERE s.skill_norm IS NOT NULL
+              AND TRIM(s.skill_norm) <> ''
+        ) AS total_skill_strings,
+
+        (
+            SELECT COUNT(*)
+            FROM job_skills s
+            INNER JOIN filtered_jobs f
+            USING(job_link)
+        ) AS total_skill_associations
+
+    FROM filtered_jobs
+    """,
+    tuple(params)
+)
+
+if kpi_df is None or kpi_df.empty:
+    st.error("Data KPI tidak berhasil diperoleh.")
+    st.stop()
+
+kpi = kpi_df.iloc[0]
+
+
+# ==========================================
+# MARKET OVERVIEW
+# ==========================================
+
+st.subheader("Market Overview")
+
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric("Total Job Postings", f"{kpi['total_jobs']:,.0f}")
+c2.metric("Companies", f"{kpi['total_companies']:,.0f}")
+c3.metric("Countries", f"{kpi['total_countries']:,.0f}")
+c4.metric("Unique Skill Strings", f"{kpi['total_skill_strings']:,.0f}")
+
+st.caption(
+    f"Total skill associations: "
+    f"{kpi['total_skill_associations']:,.0f}"
+)
+
+st.divider()
+
+
+# ==========================================
+# ANALYTICAL QUERIES
+# ==========================================
+
+top_skills = run_query(
+    filtered_cte + """
+    SELECT
+        s.skill_norm AS skill,
+        COUNT(DISTINCT s.job_link) AS jumlah_lowongan
+    FROM job_skills s
+    INNER JOIN filtered_jobs f USING(job_link)
+    WHERE s.skill_norm IS NOT NULL
+      AND TRIM(s.skill_norm) <> ''
+    GROUP BY s.skill_norm
+    ORDER BY jumlah_lowongan DESC
+    LIMIT 15
+    """,
+    tuple(params)
+)
+
+country_data = run_query(
+    filtered_cte + """
+    SELECT
+        search_country AS negara,
+        COUNT(*) AS jumlah_lowongan
+    FROM filtered_jobs
+    WHERE search_country IS NOT NULL
+    GROUP BY search_country
+    ORDER BY jumlah_lowongan DESC
+    """,
+    tuple(params)
+)
+
+job_type_data = run_query(
+    filtered_cte + """
+    SELECT
+        job_type AS jenis_pekerjaan,
+        COUNT(*) AS jumlah_lowongan
+    FROM filtered_jobs
+    WHERE job_type IS NOT NULL
+    GROUP BY job_type
+    ORDER BY jumlah_lowongan DESC
+    """,
+    tuple(params)
+)
+
+company_data = run_query(
+    filtered_cte + """
+    SELECT
+        MIN(company) AS perusahaan,
+        COUNT(*) AS jumlah_lowongan
+    FROM filtered_jobs
+    WHERE company_norm IS NOT NULL
+      AND TRIM(company_norm) <> ''
+    GROUP BY company_norm
+    ORDER BY jumlah_lowongan DESC
+    LIMIT 10
+    """,
+    tuple(params)
+)
+
+position_data = run_query(
+    filtered_cte + """
+    SELECT
+        MIN(job_title) AS posisi,
+        COUNT(*) AS jumlah_lowongan
+    FROM filtered_jobs
+    WHERE job_title_norm IS NOT NULL
+      AND TRIM(job_title_norm) <> ''
+    GROUP BY job_title_norm
+    ORDER BY jumlah_lowongan DESC
+    LIMIT 10
+    """,
+    tuple(params)
+)
+
+
+# ==========================================
+# DASHBOARD TABS
+# ==========================================
+
+tab1, tab2, tab3, tab4 = st.tabs([
+    "Overview",
+    "Skills Analysis",
+    "Company Analysis",
+    "Job Characteristics"
+])
+
+
+# ==========================================
+# TAB 1 - OVERVIEW
+# ==========================================
 
 with tab1:
-    st.subheader("Tren Waktu dan Rata-rata Bergerak")
-    if total_baris > 0:
-        # Agregasi Polars per tanggal
-        df_tren = (
-            df_terfilter
-            .group_by("tanggal")
-            .agg(
-                [
-                    pl.col("nilai_metrik").mean().round(2).alias("rata_nilai"),
-                    pl.len().alias("volume")
-                ]
-            )
-            .sort("tanggal")
-            .with_columns(
-                pl.col("rata_nilai").rolling_mean(window_size=7).round(2).alias("ma_7d")
-            )
-            .to_pandas()
-        )
+    st.subheader("Geographic Distribution")
 
-        fig_tren = go.Figure()
-        fig_tren.add_trace(
-            go.Scatter(
-                x=df_tren["tanggal"],
-                y=df_tren["rata_nilai"],
-                mode="lines",
-                name="Nilai Harian",
-                line=dict(color="#93c5fd", width=1)
+    col1, col2 = st.columns(2)
+
+    with col1:
+        if not country_data.empty:
+            fig = px.bar(
+                country_data,
+                x="jumlah_lowongan",
+                y="negara",
+                orientation="h",
+                title="Job Postings by Country",
+                labels={
+                    "jumlah_lowongan": "Job Postings",
+                    "negara": "Country"
+                },
+                template="plotly_white"
             )
-        )
-        fig_tren.add_trace(
-            go.Scatter(
-                x=df_tren["tanggal"],
-                y=df_tren["ma_7d"],
-                mode="lines",
-                name="Tren 7 Hari (MA)",
-                line=dict(color="#1d4ed8", width=2.5)
+
+            fig.update_layout(
+                yaxis={"categoryorder": "total ascending"}
             )
-        )
-        fig_tren.update_layout(
-            template="plotly_white",
-            hovermode="x unified",
-            xaxis=dict(rangeslider=dict(visible=True))
-        )
-        st.plotly_chart(fig_tren, use_container_width=True)
-    else:
-        st.warning("Tidak ada data yang cocok dengan kombinasi filter terpilih.")
+
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("No country data available for this filter.")
+
+    with col2:
+        if not job_type_data.empty:
+            fig = px.pie(
+                job_type_data,
+                names="jenis_pekerjaan",
+                values="jumlah_lowongan",
+                hole=0.55,
+                title="Employment Type Distribution",
+                template="plotly_white"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("No employment type data available for this filter.")
+
+
+# ==========================================
+# TAB 2 - SKILLS ANALYSIS
+# ==========================================
 
 with tab2:
-    st.subheader("Distribusi Nilai Berdasarkan Kategori")
-    if total_baris > 0:
-        fig_box = px.box(
-            df_terfilter.to_pandas(),
-            x="kategori",
-            y="nilai_metrik",
-            color="wilayah",
+    st.subheader("Most Demanded Skills")
+
+    if not top_skills.empty:
+        fig = px.bar(
+            top_skills.sort_values("jumlah_lowongan"),
+            x="jumlah_lowongan",
+            y="skill",
+            orientation="h",
+            title="Top 15 Skills by Job Demand",
+            labels={
+                "jumlah_lowongan": "Number of Job Postings",
+                "skill": "Skill"
+            },
             template="plotly_white"
         )
-        st.plotly_chart(fig_box, use_container_width=True)
+
+        st.plotly_chart(fig, use_container_width=True)
+
+        st.dataframe(
+            top_skills,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No skill data available for this filter.")
+
+
+# ==========================================
+# TAB 3 - COMPANY ANALYSIS
+# ==========================================
 
 with tab3:
-    st.subheader("Cuplikan Data Terstruktur")
-    st.dataframe(df_terfilter.head(100).to_pandas(), use_container_width=True)
+    st.subheader("Top Recruiting Companies")
+
+    if not company_data.empty:
+        fig = px.bar(
+            company_data.sort_values("jumlah_lowongan"),
+            x="jumlah_lowongan",
+            y="perusahaan",
+            orientation="h",
+            title="Top 10 Companies by Job Postings",
+            labels={
+                "jumlah_lowongan": "Job Postings",
+                "perusahaan": "Company"
+            },
+            template="plotly_white"
+        )
+
+        st.plotly_chart(fig, use_container_width=True)
+
+        st.dataframe(
+            company_data,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No company data available for this filter.")
+
+
+# ==========================================
+# TAB 4 - JOB CHARACTERISTICS
+# ==========================================
+
+with tab4:
+    st.subheader("Job Position Analysis")
+
+    if not position_data.empty:
+        fig = px.bar(
+            position_data.sort_values("jumlah_lowongan"),
+            x="jumlah_lowongan",
+            y="posisi",
+            orientation="h",
+            title="Top 10 Job Positions",
+            labels={
+                "jumlah_lowongan": "Job Postings",
+                "posisi": "Position"
+            },
+            template="plotly_white"
+        )
+
+        st.plotly_chart(fig, use_container_width=True)
+
+        st.dataframe(
+            position_data,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No job position data available for this filter.")
+
+
+# ==========================================
+# FOOTER
+# ==========================================
+
+st.divider()
+
+st.caption(
+    "Job Market Analytics | "
+    "Big Data Product Project | "
+    "Powered by Streamlit, DuckDB, and Plotly"
+)
