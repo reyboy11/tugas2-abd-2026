@@ -11,9 +11,7 @@
 
 **Dashboard Interaktif Streamlit**
 
-🔗 **Link Aplikasi Streamlit:**
-
-> **[TEMPELKAN LINK STREAMLIT DI SINI]**
+🔗 **https://tugas2-abd-2026-hybjuknfmhafj8zyx4lsqn.streamlit.app/**
 
 **Repository GitHub:**
 
@@ -380,6 +378,12 @@ Beberapa hal perlu diperhatikan dalam menginterpretasikan hasil analisis:
 | 3 | Zaky Fauzan A | 202310370311470 | [zakyyfauzan](https://github.com/zakyyfauzan) | Dokumentasi proyek dan pendukung analisis |
 
 
+## Tautan Produk Data
+
+- **Live Dashboard (Streamlit Community Cloud):** `https://tugas2-abd-2026-hybjuknfmhafj8zyx4lsqn.streamlit.app/`
+- **Dataset Olahan (HuggingFace Datasets):** `https://tugas2-abd-2026-hybjuknfmhafj8zyx4lsqn.streamlit.app/`
+- **Video Presentasi (3–4 Menit):** `https://drive.google.com/drive/folders/1hnP-n4P-W4SSu5nPXCfmL1HWuCtF8YPL?usp=sharing`
+  
 ## 14. Penutup
 
 Proyek LinkedIn Job Market Analytics menunjukkan penerapan teknologi Big Data dalam pengolahan dan analisis data lowongan pekerjaan berskala besar.
