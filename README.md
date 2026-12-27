@@ -13,7 +13,7 @@
 
 🔗 **Link Aplikasi Streamlit:**
 
-> **[https://tugas2-abd-2026-hybjuknfmhafj8zyx4lsqn.streamlit.app/]**
+> **[TEMPELKAN LINK STREAMLIT DI SINI]**
 
 **Repository GitHub:**
 
@@ -357,7 +357,7 @@ Aplikasi dikembangkan menggunakan Streamlit dan dipublikasikan melalui Streamlit
 
 **Link Dashboard Publik:**
 
-> **[https://tugas2-abd-2026-hybjuknfmhafj8zyx4lsqn.streamlit.app/]**
+> **https://tugas2-abd-2026-hybjuknfmhafj8zyx4lsqn.streamlit.app/**
 
 Melalui dashboard tersebut, pengguna dapat mengakses visualisasi dan hasil analisis tanpa perlu menjalankan kode program secara langsung di komputer masing-masing.
 
@@ -373,11 +373,12 @@ Beberapa hal perlu diperhatikan dalam menginterpretasikan hasil analisis:
 
 ## 13. Anggota Kelompok
 
-| No. | Nama Anggota | Kontribusi |
-|---|---|---|
-| 1 | [Nama Anggota 1] | Preprocessing data, pengembangan query, dashboard, dan deployment |
-| 2 | [Nama Anggota 2] | Eksplorasi data, visualisasi, dan interpretasi hasil analisis |
-| 3 | [Nama Anggota 3] | Dokumentasi proyek dan pendukung analisis |
+| No | Nama Lengkap | NIM | Akun GitHub | Kontribusi |
+|:--:|--------------|-----|-------------|------------|
+| 1 | M. Raihan Abdi | 202310370311474 | [reyboy11](https://github.com/reyboy11) | Preprocessing data, pengembangan query, dashboard, dan deployment |
+| 2 | Adriansyah Pratama | 202310370311481 | [Raidertekno](https://github.com/Raidertekno) | Eksplorasi data, visualisasi, dan interpretasi hasil analisis |
+| 3 | Zaky Fauzan A | 202310370311470 | [zakyyfauzan](https://github.com/zakyyfauzan) | Dokumentasi proyek dan pendukung analisis |
+
 
 ## 14. Penutup
 
